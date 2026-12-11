@@ -1,0 +1,1 @@
+{"allow_cidrs":["127.0.0.1/32"],"authorized_by":"self-owned lab","budget_total":200,"deny_cidrs":[],"name":"demo-lab","ports":[18080],"rate_per_min":60,"targets":[{"host":"127.0.0.1","port":18080}],"window_end_unix":0,"window_start_unix":0}

@@ -1,0 +1,32 @@
+// Vault Hound + OpenCode — example config. NOT YET RUNTIME-TESTED on Windows.
+// WARNING: this config alone is NOT enforcement. MCP tools are known to
+// bypass permission filtering in some OpenCode versions, and a coding
+// agent with native shell/read can read engagement/state files directly
+// (the exact CaesarHacks MCP-layer weakness). The OS layer is required:
+// vh-runner low-privilege user + ACL deny on state + WFP egress block +
+// Job Object. See docs/windows.md. Config is defence in depth, not the wall.
+// Requirements: OpenCode >= 1.18.33 (remote-MCP OAuth RCE fix); NO remote
+// MCP servers other than vaulthound; token from environment, never hardcoded.
+// Deny native tools explicitly — do NOT wildcard-deny everything, a total
+// wildcard is known to drop MCP tools too in some versions.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "vaulthound": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8787/mcp",
+      "headers": { "Authorization": "Bearer ${VAULTHOUND_TOKEN}" },
+      "enabled": true
+    }
+  },
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "edit", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": "*", "effect": "deny" },
+    { "action": "glob", "resource": "*", "effect": "deny" },
+    { "action": "grep", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "subagent", "resource": "*", "effect": "deny" }
+  ]
+}

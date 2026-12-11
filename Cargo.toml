@@ -1,0 +1,44 @@
+[package]
+name = "vault-hound"
+version = "0.1.0"
+edition = "2021"
+description = "OS-isolated MCP-style gateway for authorized red-team engagements: the agent lives in a bubblewrap sandbox and can only reach the target through the gateway"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ed25519-dalek = "2"
+
+# Windows machine layer (src/win/). Versions verified on crates.io
+# 2026-12-11: windows 0.101.0 (user plan said 0.62), windows-service
+# 0.8.1 (plan said 0.7), windows-wfp 0.3.1 (plan said 0.1),
+# rappct 0.13.3, rmcp 3.13.0, tokio 1.54.1. Only `windows` is used by
+# the current skeleton; the rest are declared for the planned gateway/
+# service/AppContainer work and are NOT yet wired in — do not read
+# their presence as implemented features. All cfg-gated so the Linux
+# build and tests are unaffected.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Isolation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_System_Services",
+    "Win32_System_Memory",
+    "Win32_System_Rpc",
+    "Win32_Storage_FileSystem",
+    "Win32_NetworkManagement_WindowsFilteringPlatform",
+] }
+windows-service = "0.8"
+windows-wfp = "0.3"
+rappct = "0.13"
+rmcp = { version = "3.13", features = ["server", "transport-io"] }
+tokio = { version = "1.54", features = ["full"] }
+
+[profile.release]
+lto = "thin"

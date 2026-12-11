@@ -1,0 +1,15 @@
+/target
+state/
+engagement.json
+workspace/
+*.sock
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+ledger.seed
+ledger.key
+*.seed
+secrets/
+credentials*
