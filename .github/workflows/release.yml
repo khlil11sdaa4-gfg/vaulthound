@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux:
+    name: Release (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install bubblewrap (adversarial harness)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: cargo test
+        run: cargo test
+      - name: cargo build --release
+        run: cargo build --release
+      - name: Package binary and checksum
+        run: |
+          mkdir -p dist
+          asset="vault-hound-${GITHUB_REF_NAME}-linux-x86_64"
+          cp target/release/vault-hound "dist/${asset}"
+          cd dist
+          sha256sum "${asset}" > "${asset}.sha256"
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="vault-hound-${GITHUB_REF_NAME}-linux-x86_64"
+          notes_file="docs/release-notes-${GITHUB_REF_NAME}.md"
+          if [ -f "${notes_file}" ]; then
+            gh release create "${GITHUB_REF_NAME}" \
+              "dist/${asset}" \
+              "dist/${asset}.sha256" \
+              --title "vaulthound ${GITHUB_REF_NAME}" \
+              --notes-file "${notes_file}"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              "dist/${asset}" \
+              "dist/${asset}.sha256" \
+              --title "vaulthound ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
