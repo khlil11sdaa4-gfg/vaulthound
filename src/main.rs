@@ -16,7 +16,8 @@ fn usage() -> ! {
          \n\
          Operator side (outside the sandbox):\n\
          \x20 vault-hound init --config engagement.json --state state --allow 127.0.0.1/32 --ports 18080 --target 127.0.0.1:18080 --authorized-by self-owned\n\
-         \x20 vault-hound serve --config engagement.json --state state --socket /tmp/vh/gw.sock\n\
+         \x20 vault-hound serve --config engagement.json --state state --socket /tmp/vh/gw.sock --workspace ./workspace\n\
+         \x20 VAULTHOUND_TOKEN=<16+ chars> vault-hound serve-mcp --config engagement.json --state state --workspace ./workspace --port 8787\n\
          \x20 vault-hound sandbox --socket /tmp/vh/gw.sock --workspace ./workspace -- /bin/bash\n\
          \x20 vault-hound verify --state state\n\
          \x20 vault-hound map --config engagement.json --state state   (operator only: real mapping)\n\
@@ -111,7 +112,27 @@ fn main() {
                 ))?;
                 let state = PathBuf::from(opt(rest, "--state").unwrap_or_else(|| "state".into()));
                 let socket = PathBuf::from(opt(rest, "--socket").unwrap_or_else(|| "/tmp/vault-hound.sock".into()));
-                gateway::serve(cfg, &state, &socket)?;
+                let workspace = PathBuf::from(
+                    opt(rest, "--workspace").unwrap_or_else(|| "workspace".into()));
+                gateway::serve(cfg, &state, &socket, Some(&workspace))?;
+                Ok(0)
+            }
+            "serve-mcp" => {
+                let cfg = Config::load(&PathBuf::from(
+                    opt(rest, "--config").unwrap_or_else(|| "engagement.json".into()),
+                ))?;
+                let state = PathBuf::from(opt(rest, "--state").unwrap_or_else(|| "state".into()));
+                let workspace = PathBuf::from(
+                    opt(rest, "--workspace").unwrap_or_else(|| "workspace".into()));
+                let port: u16 = opt(rest, "--port")
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(8787);
+                // Token from environment only; never a CLI argument
+                // (visible in ps) and never written to state/ledger.
+                let token = std::env::var("VAULTHOUND_TOKEN").map_err(|_| {
+                    "VAULTHOUND_TOKEN environment variable is required for serve-mcp".to_string()
+                })?;
+                gateway::serve_mcp_http(cfg, &state, Some(&workspace), port, token)?;
                 Ok(0)
             }
             "sandbox" => {

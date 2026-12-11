@@ -1,8 +1,10 @@
 pub mod config;
 pub mod demo;
+pub mod filetools;
 #[cfg(unix)]
 pub mod gateway;
 pub mod ledger;
+pub mod mcp;
 pub mod policy;
 pub mod quarantine;
 pub mod rule;

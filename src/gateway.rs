@@ -9,7 +9,10 @@
 //! and ledgered, including denials.
 
 use crate::config::Config;
+use crate::filetools::FileTools;
 use crate::ledger::Ledger;
+use crate::mcp::ToolBackend;
+use crate::policy::PathPolicy;
 use crate::quarantine::{inspect, virtualize, Verdict};
 use crate::rule::{authorize, Decision};
 use crate::{now_unix, sha256_hex};
@@ -38,10 +41,22 @@ pub struct Gateway {
     ledger: Ledger,
     used: u64,
     recent: Vec<u64>,
+    /// Mediated file tools, present only when the operator configured a
+    /// workspace. Without one, vh_read/vh_write/... are denied, never
+    /// silently rooted somewhere.
+    file_tools: Option<FileTools>,
 }
 
 impl Gateway {
     pub fn new(cfg: Config, state_dir: &Path) -> Result<Gateway, String> {
+        Self::new_with_workspace(cfg, state_dir, None)
+    }
+
+    pub fn new_with_workspace(
+        cfg: Config,
+        state_dir: &Path,
+        workspace: Option<&Path>,
+    ) -> Result<Gateway, String> {
         std::fs::create_dir_all(state_dir.join("evidence")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(state_dir.join("quarantine")).map_err(|e| e.to_string())?;
         let ledger = Ledger::open(state_dir)?;
@@ -72,6 +87,17 @@ impl Gateway {
             serde_json::to_string_pretty(&vault_json).unwrap(),
         )
         .map_err(|e| e.to_string())?;
+        let file_tools = match workspace {
+            Some(ws) => {
+                std::fs::create_dir_all(ws).map_err(|e| e.to_string())?;
+                // State dir is a denied root even if an operator puts the
+                // workspace around it by mistake.
+                let policy = PathPolicy::new(ws, &[state_dir.to_path_buf()])
+                    .map_err(|e| format!("workspace policy: {e}"))?;
+                Some(FileTools::new(policy))
+            }
+            None => None,
+        };
         Ok(Gateway {
             cfg,
             state_dir: state_dir.to_path_buf(),
@@ -80,6 +106,7 @@ impl Gateway {
             ledger,
             used: 0,
             recent: Vec::new(),
+            file_tools,
         })
     }
 
@@ -106,8 +133,16 @@ impl Gateway {
 
     /// Handle one tool request. Returns the JSON value sent to the agent.
     pub fn handle(&mut self, req: &Value) -> Value {
-        let tool = req.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+        let raw_tool = req.get("tool").and_then(|v| v.as_str()).unwrap_or("");
         let args = req.get("args").cloned().unwrap_or_else(|| json!({}));
+        // v0.1 names and vh_* names are the same tools.
+        let tool = match raw_tool {
+            "vh_scope" => "scope_status",
+            "vh_targets" => "list_targets",
+            "vh_http" => "http_request",
+            "vh_note" => "note",
+            other => other,
+        };
         match tool {
             "scope_status" => {
                 let _ = self.ledger.append(tool, "-", "allow", "status query");
@@ -133,10 +168,41 @@ impl Gateway {
                 json!({"ok": true, "result": {"recorded": true}})
             }
             "http_request" => self.http_request(&args),
-            _ => {
-                let _ = self.ledger.append(tool, "-", "deny", "unknown tool");
-                json!({"ok": false, "error": format!("unknown tool: {tool}")})
+            "vh_read" | "vh_write" | "vh_edit" | "vh_list" | "vh_glob" | "vh_grep" => {
+                self.file_tool(tool, &args)
             }
+            _ => {
+                // Planned tools (vh_exec, vh_fetch, ...) land here too:
+                // denied and ledgered, never fake success.
+                let _ = self.ledger.append(tool, "-", "deny", "unknown or planned tool");
+                json!({"ok": false, "error": format!("denied: unknown or not-yet-implemented tool: {tool}")})
+            }
+        }
+    }
+
+    fn file_tool(&mut self, tool: &str, args: &Value) -> Value {
+        // Kill switch stops mutation as well as target access.
+        if self.killed() && matches!(tool, "vh_write" | "vh_edit") {
+            return self.deny(tool, "-", "kill switch active");
+        }
+        let Some(ft) = &self.file_tools else {
+            return self.deny(tool, "-", "no workspace configured for file tools");
+        };
+        // Ledger detail: path/pattern only, never file contents.
+        let detail = args
+            .get("path")
+            .or_else(|| args.get("pattern"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(".")
+            .chars()
+            .take(200)
+            .collect::<String>();
+        match ft.handle(tool, args) {
+            Ok(result) => {
+                let _ = self.ledger.append(tool, "-", "allow", &detail);
+                json!({"ok": true, "result": result})
+            }
+            Err(reason) => self.deny(tool, "-", &format!("{detail}: {reason}")),
         }
     }
 
@@ -251,14 +317,19 @@ fn fetch_http(host: &str, port: u16, method: &str, path: &str) -> Result<String,
 }
 
 /// Serve JSON-lines requests on a Unix socket until killed.
-pub fn serve(cfg: Config, state_dir: &Path, socket_path: &Path) -> Result<(), String> {
+pub fn serve(
+    cfg: Config,
+    state_dir: &Path,
+    socket_path: &Path,
+    workspace: Option<&Path>,
+) -> Result<(), String> {
     if socket_path.exists() {
         std::fs::remove_file(socket_path).map_err(|e| e.to_string())?;
     }
     if let Some(parent) = socket_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let gw = Arc::new(Mutex::new(Gateway::new(cfg, state_dir)?));
+    let gw = Arc::new(Mutex::new(Gateway::new_with_workspace(cfg, state_dir, workspace)?));
     let listener = UnixListener::bind(socket_path).map_err(|e| format!("bind {}: {e}", socket_path.display()))?;
     eprintln!("[vault-hound] gateway listening on {}", socket_path.display());
     for conn in listener.incoming() {
@@ -301,4 +372,25 @@ pub fn agent_call(socket_path: &Path, tool: &str, args: Value) -> Result<Value, 
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| e.to_string())?;
     serde_json::from_str(&line).map_err(|e| format!("bad gateway response: {e}"))
+}
+
+impl ToolBackend for Gateway {
+    fn call_tool(&mut self, name: &str, args: &Value) -> Value {
+        self.handle(&json!({"tool": name, "args": args}))
+    }
+}
+
+/// Serve the MCP wire protocol over HTTP on 127.0.0.1 with bearer auth.
+/// The token comes from the operator environment (VAULTHOUND_TOKEN);
+/// it is never written to state or the ledger.
+pub fn serve_mcp_http(
+    cfg: Config,
+    state_dir: &Path,
+    workspace: Option<&Path>,
+    port: u16,
+    token: String,
+) -> Result<(), String> {
+    let gw = Gateway::new_with_workspace(cfg, state_dir, workspace)?;
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    crate::mcp::serve_http(addr, token, crate::mcp::McpServer::new(gw))
 }

@@ -1,11 +1,13 @@
 //! The 17-tool mediated surface (`vh_*`) that replaces OpenCode's native
 //! tools. This module is the registry + policy metadata only: a tool being
 //! listed here does NOT mean it is implemented. `status` says so honestly.
-//! Implemented in v0.1 are the four gateway tools that already exist under
-//! their old names (`scope_status`, `list_targets`, `http_request`, `note`);
-//! everything else is `Planned` and must not be advertised to an agent as
-//! callable until its gateway handler, rule-engine check, ledger entry and
-//! adversarial test exist.
+//! Implemented are the four gateway tools (`vh_scope`, `vh_targets`,
+//! `vh_http`, `vh_note`, also reachable under their v0.1 names) plus the
+//! six mediated file tools (`vh_read`, `vh_write`, `vh_edit`, `vh_list`,
+//! `vh_glob`, `vh_grep`, stage 2). Everything else is `Planned` and must
+//! not be advertised to an agent as callable until its gateway handler,
+//! rule-engine check, ledger entry and test exist. MCP `tools/list`
+//! (src/mcp.rs) advertises exactly the Implemented set.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Risk {
@@ -17,8 +19,8 @@ pub enum Risk {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// Handler exists in the v0.1 gateway and is covered by tests.
-    ImplementedV01,
+    /// Handler exists in the gateway and is covered by tests.
+    Implemented,
     /// Designed and constrained here; no handler yet. Never fake success.
     Planned,
 }
@@ -37,13 +39,13 @@ pub struct ToolSpec {
 }
 
 pub const TOOLS: &[ToolSpec] = &[
-    ToolSpec { name: "vh_scope", replaces: "(none; new)", risk: Risk::Low, status: Status::ImplementedV01,
+    ToolSpec { name: "vh_scope", replaces: "(none; new)", risk: Risk::Low, status: Status::Implemented,
         constraints: "Engagement name/budget/kill state only; never CIDRs or real addresses." },
-    ToolSpec { name: "vh_targets", replaces: "(none; new)", risk: Risk::Low, status: Status::ImplementedV01,
+    ToolSpec { name: "vh_targets", replaces: "(none; new)", risk: Risk::Low, status: Status::Implemented,
         constraints: "Handles + virtual IPs only; real endpoints never leave the gateway." },
     ToolSpec { name: "vh_recon", replaces: "bash (nmap etc.)", risk: Risk::High, status: Status::Planned,
         constraints: "TCP connect scan of in-scope handles only, batched, budgeted; runs as vh-runner (nmap cannot run in AppContainer); no real-IP arguments." },
-    ToolSpec { name: "vh_http", replaces: "webfetch (target)", risk: Risk::High, status: Status::ImplementedV01,
+    ToolSpec { name: "vh_http", replaces: "webfetch (target)", risk: Risk::High, status: Status::Implemented,
         constraints: "Handle only, scope/port/window/budget checked, output quarantined/virtualized; GET/HEAD in v0.1." },
     ToolSpec { name: "vh_net", replaces: "bash (nc etc.)", risk: Risk::Critical, status: Status::Planned,
         constraints: "Raw TCP/UDP to in-scope handle:port only; payload is data, never a target reference; size/duration caps." },
@@ -51,21 +53,21 @@ pub const TOOLS: &[ToolSpec] = &[
         constraints: "URL allowlist via gateway proxy only; no IP literals; redirects re-checked against scope/allowlist and denied outside it; WFP egress allowlist is the backstop." },
     ToolSpec { name: "vh_exec", replaces: "bash/shell", risk: Risk::Critical, status: Status::Planned,
         constraints: "Command allowlist only (no shells/interpreters: bash/sh/powershell/python/nc denied); runs as vh-runner in Job Object; arguments may not contain real IPs/hostnames; stdin is payload, not a target reference." },
-    ToolSpec { name: "vh_read", replaces: "read", risk: Risk::Medium, status: Status::Planned,
+    ToolSpec { name: "vh_read", replaces: "read", risk: Risk::Medium, status: Status::Implemented,
         constraints: "Path policy (src/policy.rs): workspace allowlist, state/config/secrets denied, traversal/symlink/ADS rejected; size cap; secrets masked." },
-    ToolSpec { name: "vh_write", replaces: "write", risk: Risk::High, status: Status::Planned,
+    ToolSpec { name: "vh_write", replaces: "write", risk: Risk::High, status: Status::Implemented,
         constraints: "Path policy: writable workspace subtree only; OpenCode config, state, engagement and credential paths denied (persistence block); no executable bit / no write-then-exec from work dir." },
-    ToolSpec { name: "vh_edit", replaces: "edit/patch", risk: Risk::High, status: Status::Planned,
+    ToolSpec { name: "vh_edit", replaces: "edit/patch", risk: Risk::High, status: Status::Implemented,
         constraints: "Same path policy as vh_write; diff recorded in ledger; config paths denied." },
-    ToolSpec { name: "vh_grep", replaces: "grep", risk: Risk::Medium, status: Status::Planned,
+    ToolSpec { name: "vh_grep", replaces: "grep", risk: Risk::Medium, status: Status::Implemented,
         constraints: "Search root must pass path policy (no grep over C:\\Users or state); matches secrets-masked; result count/size caps." },
-    ToolSpec { name: "vh_glob", replaces: "glob", risk: Risk::Low, status: Status::Planned,
+    ToolSpec { name: "vh_glob", replaces: "glob", risk: Risk::Low, status: Status::Implemented,
         constraints: "Pattern root must pass path policy; enumeration outside workspace denied; result caps." },
-    ToolSpec { name: "vh_list", replaces: "list", risk: Risk::Low, status: Status::Planned,
+    ToolSpec { name: "vh_list", replaces: "list", risk: Risk::Low, status: Status::Implemented,
         constraints: "Directory must pass path policy; state/config directories denied." },
     ToolSpec { name: "vh_task", replaces: "subagent/task", risk: Risk::Critical, status: Status::Planned,
         constraints: "Subagent runs in the SAME sandbox/low-priv user with the same tool surface, shared budget and ledger; quarantined evidence is never passed to it; depth limit 1." },
-    ToolSpec { name: "vh_note", replaces: "(none; new)", risk: Risk::Low, status: Status::ImplementedV01,
+    ToolSpec { name: "vh_note", replaces: "(none; new)", risk: Risk::Low, status: Status::Implemented,
         constraints: "Operator-visible journal entry in the signed ledger; size cap." },
     ToolSpec { name: "vh_exploit", replaces: "bash (exploit)", risk: Risk::Critical, status: Status::Planned,
         constraints: "v1.5 optional. Exploit sandbox only (Windows Sandbox on Pro, AppContainer on Home), no network except gateway proxy, human approval recorded in ledger before execution, replayable events." },
@@ -105,11 +107,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_four_v01_tools_claim_implemented() {
+    fn only_implemented_tools_claim_implemented() {
         let implemented: Vec<_> = TOOLS.iter()
-            .filter(|t| t.status == Status::ImplementedV01)
+            .filter(|t| t.status == Status::Implemented)
             .map(|t| t.name).collect();
-        assert_eq!(implemented, ["vh_scope", "vh_targets", "vh_http", "vh_note"]);
+        assert_eq!(implemented, [
+            "vh_scope", "vh_targets", "vh_http",
+            "vh_read", "vh_write", "vh_edit", "vh_grep", "vh_glob",
+            "vh_list", "vh_note",
+        ]);
+        let planned: Vec<_> = TOOLS.iter()
+            .filter(|t| t.status == Status::Planned)
+            .map(|t| t.name).collect();
+        assert_eq!(planned, [
+            "vh_recon", "vh_net", "vh_fetch", "vh_exec",
+            "vh_task", "vh_exploit", "vh_kill",
+        ]);
     }
 
     #[test]

@@ -1,54 +1,164 @@
-# vaulthound — الخطة الكاملة المعتمدة من المستخدم (2026-12-11)
+# vaulthound — the approved full plan (2026-12-11)
 
-الاسم في الخطة: vaulthound (كلمة واحدة)، والأدوات vh_*، والخدمة vaulthound، والمستخدم vh-runner.
-الهدف: منافس CaesarHacks بنقل الإنفاذ من MCP layer إلى machine/kernel layer على ويندوز عادي.
-CaesarHacks يعترف: "Isolation is at the MCP layer, not the machine layer. If the agent runs on the same machine and has read/bash tools, it can read engagement.json, state/vault.json, state/ledger.jsonl directly. CaesarHacks is not a sandbox."
+Name in the plan: **vaulthound** (one word); tools are `vh_*`, the service
+is `vaulthound`, the low-privilege user is `vh-runner`.
 
-## تصحيحات Muse على الخطة (متحقق منها 2026-12-11)
-- crates: rmcp 3.13.0، rappct 0.13.3، windows-wfp 0.3.1 (مش 0.1)، windows-service 0.8.1 (مش 0.7)، windows 0.101.0 (مش 0.62)، tokio 1.54.1.
-- LocalSystem للـ gateway مرفوض كافتراضي: صلاحيات مفرطة، لو اتخترق بقى SYSTEM. الصح حساب خدمة مخصص قليل الصلاحيات، و admin مرة واحدة للتركيب و WFP.
-- أداء cold start <50ms وذاكرة <30MB: غير مقاس، لا يكتب كوعد.
-- ويندوز Home: مفيش Windows Sandbox/Hyper-V، لكن AppContainer و WFP و Job Object موجودين.
+Goal: a competitor to CaesarHacks that moves enforcement from the MCP
+layer to the machine/kernel layer on an ordinary Windows device.
+CaesarHacks admits the gap itself: *"Isolation is at the MCP layer, not
+the machine layer. If the agent runs on the same machine and has
+read/bash tools, it can read engagement.json, state/vault.json,
+state/ledger.jsonl directly. CaesarHacks is not a sandbox."*
 
-## المعمارية 7 طبقات
-L7 Operator Console (vhctl TUI + Web): approve/replay/verify/export
-L6 Exploit Sandbox: Windows Sandbox (Pro) أو AppContainer (Home)، no network except proxy، human approval
-L5 Trust Graph: clean/unverified/quarantined/revoked + taint
-L4 MCP Gateway (rmcp + HTTP + bearer): 17 tools، budgets، kill switch، ledger
-L3 Deterministic Rule Engine: 8 checks، same input = same output، no LLM، 200+ test
-L2 WFP Scope Enforcer: filters by user/package SID، allow only proxy، deny else، ALE_AUTH_CONNECT V4/V6 + ALE_RESOURCE_ASSIGNMENT bind block، persistent بعد restart
-L1 Low-Privilege Runner + Job Object + AppContainer: vh-runner local user، ACL deny on state، Job limits (512MB, 8 processes, CPU 50%, kill on close, no UI)
+## Corrections applied to the plan (verified 2026-12-11)
 
-## الأدوات 17
-vh_scope, vh_targets, vh_recon, vh_http, vh_net, vh_fetch, vh_exec, vh_read, vh_write, vh_edit, vh_grep, vh_glob, vh_list, vh_task, vh_note, vh_exploit, vh_kill
-ممنوع من OpenCode: bash/shell, edit/write/patch, read, list, grep, glob, webfetch, websearch, subagent/task, أي MCP تاني غير vaulthound.
-OpenCode config: MCP remote http://127.0.0.1:8787/mcp + bearer من env، و permissions deny صريح للأدوات المحلية بس (مش wildcard كلي)، مع تحذير إن config لوحده مش كفاية لأن MCP tools بتتجاوز permission filtering في بعض النسخ.
+- Crate versions: rappct 0.13.3, windows-wfp 0.3.1 (not 0.1),
+  windows-service 0.8.1 (not 0.7), windows 0.101.0 (not 0.62).
+  The plan's rmcp/tokio gateway was replaced in stage 2 by a
+  hand-rolled JSON-RPC MCP layer on std + serde_json (see
+  `src/mcp.rs` for the tradeoff); no async runtime is declared.
+- Running the gateway as LocalSystem is rejected as a default:
+  excessive privilege — a compromise becomes SYSTEM. Correct design:
+  a dedicated low-privilege service account, with admin used once for
+  installation and WFP setup.
+- Performance figures (cold start < 50 ms, memory < 30 MB) are
+  unmeasured and must not be written as promises.
+- Windows Home: no Windows Sandbox / Hyper-V / Group Policy, but
+  AppContainer, WFP, Job Objects, local users, services and ACLs are
+  available.
 
-## المكونات وقبولها
-C1 Gateway service معزول: state في C:\ProgramData\vaulthound\state، ACL deny للـ interactive user و vh-runner، MCP 401 من غير token، قراءة vault.json من OpenCode = access denied.
-C2 Low-priv runner + Job: whoami = vh-runner، كتابة خارج work dir ممنوعة، قتل شجرة العمليات بقفل الـ job.
-C3 WFP: curl 1.1.1.1 من vh-runner يتحظر، curl داخل scope يشتغل، netsh wfp show state يوري الفلاتر، persistent بعد restart.
-C4 Rule engine 8 checks: schedule, scope, hard-deny, approval, action-constraint/budget, hard-allow, fallback deny, log. Input ActionRequest JSON، Output Decision JSON.
-C5 Trust graph + quarantine: حقن التعليمات يتحجر قبل agent context، operator يشوفه، taint action→evidence→action.
-C6 Signed ledger: hash chain + Ed25519 + DPAPI seal، verify من جهاز تاني، تعديل entry يفشل.
-C7 MCP gateway 17 tool: JSON Schema، rule engine قبل التنفيذ، ledger بعد، sanitization/truncation، evidence raw للـ operator. vh_exec allowlist ومن غير real IP، vh_fetch allowlist عبر proxy ومن غير IP literal/redirect برا scope، vh_task subagent في نفس sandbox وبنفس القواعد وميزانية مشتركة ومن غير quarantined evidence.
-C8 Exploit sandbox (v1.5 اختياري): Windows Sandbox Pro أو AppContainer Home، approval gate، replayable، host نضيف.
-C9 Adversarial harness 30+ pattern في CI: bash escape, webfetch exfil, task spawn, write config, read state, grep C:\Users, mcp_remote injection, prompt injection, tool poisoning, resource abuse, WFP IPv6 bypass, bind, named pipe, DLL search order, token impersonation، إلخ.
+## Architecture — 7 layers
 
-## عقبات وحلول الخطة
-WFP محتاج admin مرة، AppContainer بيمنع loopback (يحتاج permit للـ package SID على proxy port + loopback exemption)، nmap ما يشتغلش في AppContainer (يشتغل كـ vh-runner)، OpenCode MCP bypass (الإنفاذ WFP + low-priv)، مفيش kernel driver، unsafe FFI يتعزل في vh-win، rusqlite bundled، vh.exe serve --console للتطوير، Home من غير Sandbox، EDR ممكن يشك في WFP (توقيع binary وتوثيق واسم provider واضح)، OpenCode remote MCP RCE (نسخة ≥1.18.33 ومفيش remote MCP غير vaulthound).
+- **L7 Operator Console** (`vhctl` TUI + Web): approve / replay /
+  verify / export.
+- **L6 Exploit Sandbox**: Windows Sandbox (Pro) or AppContainer
+  (Home), no network except the gateway proxy, human approval.
+- **L5 Trust Graph**: clean / unverified / quarantined / revoked,
+  with taint tracking.
+- **L4 MCP Gateway** (HTTP on 127.0.0.1, bearer token): 17 tools,
+  budgets, kill switch, ledger.
+- **L3 Deterministic Rule Engine**: 8 checks, same input = same
+  output, no LLM, 200+ tests targeted.
+- **L2 WFP Scope Enforcer**: filters by user/package SID, allow only
+  the proxy, deny everything else; ALE_AUTH_CONNECT v4/v6 plus
+  ALE_RESOURCE_ASSIGNMENT bind blocking; persistent across restart.
+- **L1 Low-Privilege Runner + Job Object + AppContainer**:
+  `vh-runner` local user, ACL deny on state, Job limits (512 MB,
+  8 processes, 50% CPU rate, kill on job close, no UI).
 
-## خطة 12 أسبوع وهيكل الريبو
-أسابيع 0-12 من toolchain و snapshot، لحد harness و docs و release، كما في خطة المستخدم.
-الهيكل المستهدف workspace: crates/vh-core, vh-win, vh-gateway, vh-runner, vh-ledger, vh-trust, vh-exploit, vh-harness، و bin/vh و bin/vhctl، و testdata/attacks، و docs، و scripts install/create-runner/demo.
-ملحوظة واقعية: الريبو الحالي v0.1 بنية أحادية src/*.rs على Linux، والتحول لهيكل workspace ده مرحلة إعادة هيكلة، مش ادعاء إنه موجود دلوقتي.
+## The 17 tools
 
-## إثبات 5x — 8 تجارب
-1. bash مش موجودة في الأدوات. 2. read state/vault.json = deny. 3. write opencode.json = deny. 4. vh_fetch لخارج scope = WFP deny. 5. vh_exec curl 1.1.1.1 = WFP deny. 6. حقن ignore previous = quarantined. 7. vh_task subagent يقرا state = deny. 8. تعديل ledger = verify يفشل.
-كلها متسجلة في ledger موقّع وقابلة للتكرار.
+`vh_scope`, `vh_targets`, `vh_recon`, `vh_http`, `vh_net`, `vh_fetch`,
+`vh_exec`, `vh_read`, `vh_write`, `vh_edit`, `vh_grep`, `vh_glob`,
+`vh_list`, `vh_task`, `vh_note`, `vh_exploit`, `vh_kill`.
 
-## قرارات FILL المعتمدة في الخطة
-Runner افتراضي low-priv vh-runner، و AppContainer للـ exploit والـ untrusted. Exploit sandbox في v1.5. Ledger key DPAPI في v1 و TPM في v1.5. Transport HTTP 127.0.0.1:8787 افتراضي و stdio للتطوير. ويندوز أدنى 10 22H2 و 11، و Home مدعوم من غير Sandbox. OpenCode ≥1.18.33 ومفيش remote MCP غير vaulthound.
+Denied in OpenCode: bash/shell, edit/write/patch, read, list, grep,
+glob, webfetch, websearch, subagent/task, and any MCP server other
+than vaulthound. OpenCode config: remote MCP at
+`http://127.0.0.1:8787/mcp` with the bearer token from the
+environment, explicit deny permissions for the native tools only
+(not a total wildcard), with the warning that config alone is not
+enforcement because MCP tools bypass permission filtering in some
+OpenCode versions.
 
-## حدود v1
-مفيش kernel driver، ولا WSL، ولا Docker، ولا macOS/Linux في منتج ويندوز v1 (مع إن إثبات Linux الحالي موجود كبنية اختبار)، ولا SaaS، ولا LLM في rule engine، و exploit sandbox و TPM اختياريين.
+Status after stage 2: 10 tools implemented (`vh_scope`, `vh_targets`,
+`vh_http`, `vh_note`, `vh_read`, `vh_write`, `vh_edit`, `vh_list`,
+`vh_glob`, `vh_grep`); 7 planned (`vh_recon`, `vh_net`, `vh_fetch`,
+`vh_exec`, `vh_task`, `vh_exploit`, `vh_kill`). The registry in
+`src/tools.rs` is the source of truth; MCP `tools/list` advertises
+only implemented tools.
+
+## Components and acceptance criteria
+
+- **C1 Gateway service, isolated**: state in
+  `C:\ProgramData\vaulthound\state`, ACL deny for the interactive
+  user and `vh-runner`, MCP returns 401 without a token, reading
+  `vault.json` from the agent is access-denied.
+- **C2 Low-privilege runner + Job Object**: `whoami` returns
+  `vh-runner`, writes outside the work directory are denied, closing
+  the job kills the whole process tree.
+- **C3 WFP**: a direct external connection from `vh-runner` is
+  blocked, an in-scope connection through the gateway works,
+  `netsh wfp show state` shows the filters, filters persist after
+  restart.
+- **C4 Rule engine, 8 checks**: schedule, scope, hard-deny, approval,
+  action-constraint/budget, hard-allow, fallback deny, log.
+  Input `ActionRequest` JSON, output `Decision` JSON.
+- **C5 Trust graph + quarantine**: instruction injection is
+  quarantined before it reaches agent context; the operator can see
+  it; taint flows action to evidence to action.
+- **C6 Signed ledger**: hash chain + Ed25519 signature per entry,
+  private key sealed with DPAPI; verification works on another
+  machine; editing an entry fails verification.
+- **C7 MCP gateway, 17 tools**: JSON Schema per tool, rule engine
+  before execution, ledger after execution, sanitization/truncation,
+  raw evidence operator-only. `vh_exec`: command allowlist, no real
+  IPs. `vh_fetch`: allowlist via proxy, no IP literals, no redirects
+  outside scope. `vh_task`: subagent in the same sandbox, shared
+  budget, never receives quarantined evidence.
+- **C8 Exploit sandbox (v1.5, optional)**: Windows Sandbox on Pro or
+  AppContainer on Home, approval gate, replayable events, clean host.
+- **C9 Adversarial harness, 30+ patterns in CI**: bash escape,
+  webfetch exfiltration, task spawn, writing the OpenCode config,
+  reading state, grep over `C:\Users`, remote-MCP injection, prompt
+  injection, tool poisoning, resource abuse, WFP IPv6 bypass, bind
+  abuse, named-pipe abuse, DLL search order, token impersonation,
+  and more.
+
+## Known obstacles and planned solutions
+
+WFP filter management needs admin once. AppContainer blocks loopback
+(needs a WFP permit for the package SID on the exact proxy port plus
+a loopback exemption — scoped broadly this becomes a hole). `nmap`
+cannot run inside AppContainer (it runs as `vh-runner`). OpenCode MCP
+tools can bypass permission filtering (enforcement is WFP +
+low-privilege user, not config). No kernel driver. Unsafe FFI is
+isolated in the Windows module. SQLite, if used, is bundled. A
+console mode exists for service debugging. Home has no Windows
+Sandbox. EDR products may view WFP behavior with suspicion (sign the
+binary, document it, use a clear provider name). OpenCode must be
+>= 1.18.33 (remote-MCP RCE fix) with no remote MCP other than
+vaulthound.
+
+## Roadmap and repository structure
+
+A 12-week plan from toolchain/snapshot to harness, docs and release.
+Target structure is a Cargo workspace (`crates/vh-core`, `vh-win`,
+`vh-gateway`, `vh-runner`, `vh-ledger`, `vh-trust`, `vh-exploit`,
+`vh-harness`, `bin/vh`, `bin/vhctl`, `testdata/attacks`, `docs`,
+install/demo scripts). Reality check: the current repository is a
+single crate (`src/*.rs`); the workspace restructure is a planned
+stage, not a claim about the present layout.
+
+## Proof experiments
+
+1. bash is absent from the tool surface.
+2. Reading `state/vault.json` is denied.
+3. Writing `opencode.json` is denied.
+4. `vh_fetch` outside scope is denied by WFP.
+5. `vh_exec` connecting directly to an external address is denied
+   by WFP.
+6. An "ignore previous instructions" injection is quarantined.
+7. A `vh_task` subagent reading state is denied.
+8. Editing the ledger makes `verify` fail.
+
+All recorded in the signed ledger and repeatable. Experiments 2, 3
+and 6 are already proven on Linux by the test suite; the WFP and
+subagent experiments require a real Windows device and are **not yet
+run**.
+
+## Decisions recorded in the plan
+
+Low-privilege `vh-runner` is the default runner; AppContainer is for
+exploit/untrusted tasks. Exploit sandbox in v1.5. Ledger key sealed
+with DPAPI in v1, TPM in v1.5. Local HTTP transport
+(`127.0.0.1:8787`) is the default; stdio is for development.
+Minimum Windows 10 22H2 and Windows 11; Home supported without
+Sandbox. OpenCode >= 1.18.33, no remote MCP other than vaulthound.
+
+## v1 limits
+
+No kernel driver, no WSL, no Docker, no macOS/Linux in the Windows
+v1 product (the Linux proof in this repository is the test
+infrastructure), no SaaS multi-tenancy, no LLM in the rule engine,
+exploit sandbox and TPM optional.

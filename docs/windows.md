@@ -110,9 +110,10 @@ L6 Exploit Sandbox (v1.5, optional)     Windows Sandbox (Pro) or
                                         except gateway proxy, human approval
 L5 Trust Graph                          clean / unverified / quarantined /
                                         revoked + taint action->evidence->action
-L4 MCP Gateway (rmcp, HTTP+bearer)      17 vh_* tools, budgets, kill switch,
-                                        signed ledger; 127.0.0.1:8787 default,
-                                        stdio for development only
+L4 MCP Gateway (HTTP + bearer)          17 vh_* tools, budgets, kill switch,
+                                        signed ledger; 127.0.0.1:8787/mcp;
+                                        hand-rolled JSON-RPC (src/mcp.rs),
+                                        no stdio transport in current build
 L3 Deterministic Rule Engine            8 checks, same input = same output,
                                         no LLM, ActionRequest -> Decision
 L2 WFP Scope Enforcer (kernel)          filters by user SID / package SID,
@@ -243,10 +244,14 @@ another machine; sealed seed unseals only as the service account.
 ### C7 — MCP gateway, 17 tools
 Registry, risk classes, implemented/planned status and per-tool
 constraints live in `src/tools.rs` and are unit-tested on Linux.
-Only `vh_scope`, `vh_targets`, `vh_http`, `vh_note` are implemented
-(v0.1 gateway, old names `scope_status`/`list_targets`/
-`http_request`/`note`); the other 13 are planned and must not be
-advertised as callable. Key constraints: `vh_exec` allowlist, no
+Implemented after stage 2: `vh_scope`, `vh_targets`, `vh_http`,
+`vh_note` plus the six mediated file tools `vh_read`, `vh_write`,
+`vh_edit`, `vh_list`, `vh_glob`, `vh_grep`, served over the MCP wire
+protocol (JSON-RPC + HTTP bearer transport, `src/mcp.rs`, tested on
+Linux; Windows runtime still NOT YET RUN). The other 7
+(`vh_recon`, `vh_net`, `vh_fetch`, `vh_exec`, `vh_task`,
+`vh_exploit`, `vh_kill`) are planned, are not advertised by
+`tools/list`, and are denied when called. Key constraints: `vh_exec` allowlist, no
 shells/interpreters, no real IPs in arguments; `vh_fetch` allowlist
 via proxy, no IP literals, redirects re-checked and denied outside
 scope; `vh_task` subagent in the same sandbox, shared budget/ledger,
@@ -312,10 +317,12 @@ the equivalents of 2, 5 (direct connect), 6 and 8 already pass in
 the adversarial harness; that proves the design, not Windows.
 
 ## Crate versions (verified crates.io, 2026-12-11)
-rmcp 3.13.0, rappct 0.13.3, windows-wfp 0.3.1 (plan said 0.1),
+rappct 0.13.3, windows-wfp 0.3.1 (plan said 0.1),
 windows-service 0.8.1 (plan said 0.7), windows 0.101.0 (plan said
-0.62 — API/features differ; skeleton is written against 0.101),
-tokio 1.54.1. Only `windows` is used by the skeleton today; the rest
+0.62 — API/features differ; skeleton is written against 0.101).
+The plan's rmcp/tokio are not used: MCP is hand-rolled JSON-RPC on
+std + serde_json (src/mcp.rs). Only `windows` is used by the
+skeleton today; the rest
 are declared under `target.'cfg(windows)'.dependencies` for planned
 work and their presence is not an implemented feature.
 
