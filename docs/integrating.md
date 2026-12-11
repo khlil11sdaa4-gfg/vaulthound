@@ -37,7 +37,7 @@ rejects a config, check its current MCP docs for the exact key names.
    argument (visible in `ps`) and never commit it.
 
    ```sh
-   export VAULTHOUND_TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+   export VAULTHOUND_TOKEN="$(openssl rand -hex 24)"  # 16+ chars, keep secret, never commit -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
    ./target/debug/vault-hound serve-mcp --config engagement.json \
      --state state --workspace ./workspace --port 8787
    ```

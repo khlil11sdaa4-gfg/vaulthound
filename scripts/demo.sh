@@ -4,7 +4,13 @@
 set -euo pipefail
 BIN="${1:-./target/debug/vault-hound}"
 ROOT="$(mktemp -d /tmp/vault-hound-demo.XXXXXX)"
-PORT=18080
+PORT="${VH_DEMO_PORT:-18080}"
+# Fail clearly instead of half-running against someone else's server
+# when the demo port is already taken.
+if python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1',$PORT))==0 else 1)" 2>/dev/null; then
+  echo "error: port $PORT is already in use; stop that process or set VH_DEMO_PORT to a free port" >&2
+  exit 1
+fi
 cleanup() { kill "${GW_PID:-}" "${DEMO_PID:-}" 2>/dev/null || true; }
 trap cleanup EXIT
 

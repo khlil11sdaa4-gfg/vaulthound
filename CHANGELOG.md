@@ -21,6 +21,19 @@ the tool surface stabilizes.
   clients.
 - CI workflow (Linux tests + Windows target compile-check) and a
   tag-triggered release workflow.
+- `docs/practical-trial.md`: recorded end-to-end trial of the release
+  binary (MCP workflow 25/25, sandbox attacks, ledger tamper,
+  measured size/startup/memory).
+
+### Fixed
+
+- `--help`/`-h`/`help` now print to stdout and exit 0; unknown
+  commands name themselves.
+- `init` no longer silently drops invalid `--target`/`--ports`
+  values, accepts bracketed IPv6 targets, and refuses to overwrite
+  an existing config without `--force`.
+- `scripts/demo.sh` fails clearly when the demo port is taken
+  (`VH_DEMO_PORT` override) instead of half-running.
 
 ## [0.1.0] - 2026-12-11
 

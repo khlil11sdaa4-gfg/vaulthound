@@ -10,8 +10,8 @@ use vault_hound::ledger;
 use vault_hound::sandbox;
 
 #[cfg(unix)]
-fn usage() -> ! {
-    eprintln!(
+fn usage_text() -> String {
+    format!(
         "vault-hound 0.1.0 — OS-isolated gateway for authorized engagements\n\
          \n\
          Operator side (outside the sandbox):\n\
@@ -31,7 +31,12 @@ fn usage() -> ! {
          \n\
          Authorized use only. Do not use against systems you do not own or\n\
          have written permission to test."
-    );
+    )
+}
+
+#[cfg(unix)]
+fn usage() -> ! {
+    eprint!("{}", usage_text());
     std::process::exit(2);
 }
 
@@ -62,25 +67,55 @@ fn main() {
     let rest = &args[1..];
     let result: Result<i32, String> = (|| {
         match cmd {
+            "--help" | "-h" | "help" => {
+                print!("{}", usage_text());
+                Ok(0)
+            }
             "init" => {
                 let config_path = PathBuf::from(opt(rest, "--config").unwrap_or_else(|| "engagement.json".into()));
+                // Refuse to silently overwrite an existing engagement:
+                // a re-run with fewer targets would quietly shrink scope.
+                if config_path.exists() && !rest.iter().any(|a| a == "--force") {
+                    return Err(format!(
+                        "config {} already exists; refusing to overwrite it (pass --force to replace it, or choose another --config path)",
+                        config_path.display()
+                    ));
+                }
                 let state = PathBuf::from(opt(rest, "--state").unwrap_or_else(|| "state".into()));
                 let allow = opts(rest, "--allow");
-                let ports: Vec<u16> = opt(rest, "--ports")
+                // Strict parsing: a typo must fail loudly, never be
+                // silently dropped while the rest succeeds.
+                let mut ports: Vec<u16> = Vec::new();
+                for p in opt(rest, "--ports")
                     .unwrap_or_else(|| "18080".into())
                     .split(',')
-                    .filter_map(|p| p.trim().parse().ok())
-                    .collect();
-                let targets: Vec<Target> = opts(rest, "--target")
-                    .iter()
-                    .filter_map(|t| {
-                        let (h, p) = t.rsplit_once(':')?;
-                        Some(Target {
-                            host: h.to_string(),
-                            port: p.parse().ok()?,
-                        })
-                    })
-                    .collect();
+                {
+                    let p = p.trim();
+                    ports.push(
+                        p.parse()
+                            .map_err(|_| format!("invalid port in --ports: {p:?}"))?,
+                    );
+                }
+                let mut targets: Vec<Target> = Vec::new();
+                for t in opts(rest, "--target") {
+                    // Accept 127.0.0.1:18080 and [::1]:18080.
+                    if let Ok(addr) = t.parse::<std::net::SocketAddr>() {
+                        targets.push(Target {
+                            host: addr.ip().to_string(),
+                            port: addr.port(),
+                        });
+                        continue;
+                    }
+                    let (h, p) = t
+                        .rsplit_once(':')
+                        .ok_or_else(|| format!("invalid --target {t:?}: expected IP:port"))?;
+                    targets.push(Target {
+                        host: h.trim_matches(|c| c == '[' || c == ']').to_string(),
+                        port: p
+                            .parse()
+                            .map_err(|_| format!("invalid port in --target {t:?}"))?,
+                    });
+                }
                 let cfg = Config {
                     name: opt(rest, "--name").unwrap_or_else(|| "engagement".into()),
                     authorized_by: opt(rest, "--authorized-by").unwrap_or_default(),
@@ -187,7 +222,10 @@ fn main() {
                 println!("vault-hound 0.1.0");
                 Ok(0)
             }
-            _ => usage(),
+            other => {
+                eprintln!("error: unknown command {other:?}\n");
+                usage()
+            }
         }
     })();
     match result {

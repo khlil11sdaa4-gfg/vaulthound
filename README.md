@@ -93,9 +93,15 @@ guarantee against every injection. See
 
 ## Quick start (Linux, bubblewrap required)
 
+The binary is named `vault-hound` (the project is vaulthound).
+A practical end-to-end trial of everything below is recorded in
+[docs/practical-trial.md](docs/practical-trial.md).
+
 ```sh
 cargo build
+mkdir -p workspace
 # operator: create engagement + state (keep state outside the sandbox)
+# init refuses to overwrite an existing config; pass --force to replace
 ./target/debug/vault-hound init --config engagement.json --state state \
   --allow 127.0.0.1/32 --ports 18080 --target 127.0.0.1:18080 \
   --authorized-by "self-owned lab"
@@ -122,7 +128,7 @@ vaulthound speaks MCP over HTTP at `http://127.0.0.1:8787/mcp` with
 bearer-token auth. Start the gateway first:
 
 ```sh
-export VAULTHOUND_TOKEN="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+export VAULTHOUND_TOKEN="$(openssl rand -hex 24)"  # 16+ chars, keep secret, never commit -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 ./target/debug/vault-hound serve-mcp --config engagement.json \
   --state state --workspace ./workspace --port 8787
 ```
